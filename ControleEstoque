@@ -1,0 +1,263 @@
+import java.sql.*;
+import java.util.Scanner;
+
+public class Main {
+
+    static final String URL_BANCO = "jdbc:sqlite:estoque.db";
+
+    public static void main(String[] args) {
+        System.out.println("Iniciando o Sistema de Controle de Estoque...");
+        criarBancoETabelas();
+        inserirDadosIniciais();
+        exibirMenu();
+    }
+
+    public static void criarBancoETabelas() {
+        try {
+            Class.forName("org.sqlite.JDBC");
+            try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+                 Statement comando = conexao.createStatement()) {
+
+                comando.execute("CREATE TABLE IF NOT EXISTS categoria (id_categoria INTEGER PRIMARY KEY AUTOINCREMENT, nome_categoria TEXT NOT NULL);");
+                comando.execute("CREATE TABLE IF NOT EXISTS material (id_material INTEGER PRIMARY KEY AUTOINCREMENT, nome_material TEXT NOT NULL, unidade_medida TEXT NOT NULL, valor_unitario REAL NOT NULL, quantidade_atual INTEGER NOT NULL DEFAULT 0, id_categoria INTEGER, FOREIGN KEY (id_categoria) REFERENCES categoria(id_categoria));");
+                comando.execute("CREATE TABLE IF NOT EXISTS movimentacao (id_movimentacao INTEGER PRIMARY KEY AUTOINCREMENT, id_material INTEGER, tipo TEXT NOT NULL, quantidade INTEGER NOT NULL, data_movimentacao TEXT NOT NULL, FOREIGN KEY (id_material) REFERENCES material(id_material));");
+                comando.execute("CREATE VIEW IF NOT EXISTS vw_estoque AS SELECT id_material, nome_material, quantidade_atual, valor_unitario, (quantidade_atual * valor_unitario) AS valor_total_item FROM material;");
+
+            }
+        } catch (Exception e) {
+            System.out.println(" Erro ao criar banco: " + e.getMessage());
+        }
+    }
+
+    public static void inserirDadosIniciais() {
+        try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+             Statement comando = conexao.createStatement()) {
+
+            ResultSet rs = comando.executeQuery("SELECT COUNT(*) AS total FROM categoria");
+            if (rs.getInt("total") == 0) {
+                comando.execute("INSERT INTO categoria (nome_categoria) VALUES ('Eletrônicos'), ('Papelaria'), ('Limpeza');");
+                comando.execute("INSERT INTO material (nome_material, unidade_medida, valor_unitario, quantidade_atual, id_categoria) VALUES ('Notebook', 'Unidade', 3500.00, 10, 1), ('Caderno', 'Unidade', 15.50, 50, 2), ('Detergente', 'Litro', 5.00, 100, 3);");
+                comando.execute("INSERT INTO movimentacao (id_material, tipo, quantidade, data_movimentacao) VALUES (1, 'ENTRADA', 10, '2023-10-01'), (2, 'ENTRADA', 50, '2023-10-02'), (3, 'ENTRADA', 100, '2023-10-03');");
+                System.out.println(" Dados iniciais inseridos com sucesso!");
+            }
+        } catch (SQLException e) {
+            System.out.println(" Erro ao inserir dados: " + e.getMessage());
+        }
+    }
+    public static void exibirMenu() {
+        Scanner scanner = new Scanner(System.in);
+        int opcao = -1;
+
+        while (opcao != 0) {
+            System.out.println("\n=================================================");
+            System.out.println("       SISTEMA DE CONTROLE DE ESTOQUE            ");
+            System.out.println("=================================================");
+            System.out.println("1. Listar valor total por categoria");
+            System.out.println("2. Listar todos os materiais");
+            System.out.println("3. Cadastrar novos materiais");
+            System.out.println("4. Listar todas as saídas");
+            System.out.println("5. Registrar entrada de materiais");
+            System.out.println("6. Movimentações por período");
+            System.out.println("7. Materiais com maior saída no período");
+            System.out.println("8. Materiais no limite de estoque");
+            System.out.println("0. Sair do Sistema");
+            System.out.print("Escolha uma opção: ");
+
+            try {
+                opcao = Integer.parseInt(scanner.nextLine());
+            } catch (NumberFormatException e) {
+                opcao = -1;
+            }
+
+            System.out.println("-------------------------------------------------");
+
+            switch (opcao) {
+                case 1: listarValorTotalPorCategoria(); break;
+                case 2: listarTodosMateriais(); break;
+                case 3: cadastrarNovoMaterial(scanner); break;
+                case 4: listarTodasAsSaidas(); break;
+                case 5: registrarEntradaMaterial(scanner); break;
+                case 6: listarMovimentacoesPorPeriodo(scanner); break;
+                case 7: listarMateriaisMaiorSaida(scanner); break;
+                case 8: listarMateriaisLimiteEstoque(); break;
+                case 0: System.out.println("Saindo do sistema... Até logo e sucesso no trabalho!"); break;
+                default: System.out.println(" Opção inválida! Tente novamente.");
+            }
+        }
+        scanner.close();
+    }
+    public static void listarValorTotalPorCategoria() {
+        String sql = "SELECT c.nome_categoria, SUM(m.quantidade_atual * m.valor_unitario) AS valor_total " +
+                "FROM material m JOIN categoria c ON m.id_categoria = c.id_categoria GROUP BY c.nome_categoria;";
+        try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+             Statement comando = conexao.createStatement();
+             ResultSet rs = comando.executeQuery(sql)) {
+            System.out.println(" VALOR TOTAL POR CATEGORIA:");
+            while (rs.next()) {
+                System.out.printf("- %s: R$ %.2f\n", rs.getString("nome_categoria"), rs.getDouble("valor_total"));
+            }
+        } catch (SQLException e) { System.out.println(" Erro: " + e.getMessage()); }
+    }
+    public static void listarTodosMateriais() {
+        String sql = "SELECT m.id_material, m.nome_material, m.unidade_medida, m.quantidade_atual, m.valor_unitario, c.nome_categoria " +
+                "FROM material m JOIN categoria c ON m.id_categoria = c.id_categoria;";
+        try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+             Statement comando = conexao.createStatement();
+             ResultSet rs = comando.executeQuery(sql)) {
+            System.out.println(" LISTA DE MATERIAIS CADASTRADOS:");
+            while (rs.next()) {
+                System.out.printf("[%d] %s | Categoria: %s | Qtd: %d %s | Valor Un.: R$ %.2f\n",
+                        rs.getInt("id_material"), rs.getString("nome_material"), rs.getString("nome_categoria"),
+                        rs.getInt("quantidade_atual"), rs.getString("unidade_medida"), rs.getDouble("valor_unitario"));
+            }
+        } catch (SQLException e) { System.out.println(" Erro: " + e.getMessage()); }
+    }
+    public static void cadastrarNovoMaterial(Scanner scanner) {
+        System.out.println(" CADASTRAR NOVO MATERIAL");
+        try {
+            System.out.print("Nome: "); String nome = scanner.nextLine();
+            System.out.print("Unidade de medida: "); String unidade = scanner.nextLine();
+            System.out.print("Valor unitário: "); double valor = Double.parseDouble(scanner.nextLine().replace(",", "."));
+            if (valor <= 0) { System.out.println(" O valor unitário deve ser maior que zero!"); return; }
+            System.out.print("Quantidade inicial: "); int quantidade = Integer.parseInt(scanner.nextLine());
+            if (quantidade < 0) { System.out.println(" A quantidade não pode ser negativa!"); return; }
+            System.out.print("ID Categoria (1-Eletrônicos, 2-Papelaria, 3-Limpeza): "); int idCategoria = Integer.parseInt(scanner.nextLine());
+
+            String sql = "INSERT INTO material (nome_material, unidade_medida, valor_unitario, quantidade_atual, id_categoria) VALUES (?, ?, ?, ?, ?)";
+            try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+                 PreparedStatement pstmt = conexao.prepareStatement(sql)) {
+                pstmt.setString(1, nome); pstmt.setString(2, unidade); pstmt.setDouble(3, valor);
+                pstmt.setInt(4, quantidade); pstmt.setInt(5, idCategoria); pstmt.executeUpdate();
+                System.out.println(" Material cadastrado com sucesso!");
+            }
+        } catch (Exception e) { System.out.println(" Erro ao cadastrar. Verifique os dados digitados."); }
+    }
+
+
+    public static void listarTodasAsSaidas() {
+        String sql = "SELECT m.nome_material, mov.quantidade, mov.data_movimentacao " +
+                "FROM movimentacao mov JOIN material m ON mov.id_material = m.id_material " +
+                "WHERE mov.tipo = 'SAIDA' ORDER BY mov.data_movimentacao DESC;";
+        try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+             Statement comando = conexao.createStatement();
+             ResultSet rs = comando.executeQuery(sql)) {
+            System.out.println(" LISTA DE SAÍDAS DE MATERIAIS:");
+            boolean tem = false;
+            while (rs.next()) {
+                tem = true;
+                System.out.printf("- Data: %s | Material: %s | Qtd Saída: %d\n",
+                        rs.getString("data_movimentacao"), rs.getString("nome_material"), rs.getInt("quantidade"));
+            }
+            if (!tem) System.out.println("Nenhuma saída registrada.");
+        } catch (SQLException e) { System.out.println(" Erro: " + e.getMessage()); }
+    }
+
+    public static void registrarEntradaMaterial(Scanner scanner) {
+        System.out.println( REGISTRAR ENTRADA DE MATERIAL");
+        try {
+            System.out.print("ID do material que chegou: "); int idMaterial = Integer.parseInt(scanner.nextLine());
+            System.out.print("Quantidade de entrada: "); int quantidade = Integer.parseInt(scanner.nextLine());
+            if (quantidade <= 0) { System.out.println("A quantidade deve ser maior que zero!"); return; }
+            System.out.print("Data da entrada (AAAA-MM-DD): "); String data = scanner.nextLine();
+
+            String sqlMov = "INSERT INTO movimentacao (id_material, tipo, quantidade, data_movimentacao) VALUES (?, 'ENTRADA', ?, ?)";
+            String sqlUpd = "UPDATE material SET quantidade_atual = quantidade_atual + ? WHERE id_material = ?";
+
+            try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+                 PreparedStatement pstmt1 = conexao.prepareStatement(sqlMov);
+                 PreparedStatement pstmt2 = conexao.prepareStatement(sqlUpd)) {
+
+                pstmt1.setInt(1, idMaterial); pstmt1.setInt(2, quantidade); pstmt1.setString(3, data); pstmt1.executeUpdate();
+                pstmt2.setInt(1, quantidade); pstmt2.setInt(2, idMaterial); pstmt2.executeUpdate();
+                System.out.println(" Entrada registrada e estoque atualizado!");
+            }
+        } catch (Exception e) { System.out.println(" Erro: Dados inválidos digitados."); }
+    }
+
+    public static void listarMovimentacoesPorPeriodo(Scanner scanner) {
+        System.out.println(" MOVIMENTAÇÕES POR PERÍODO");
+        System.out.print("Data Inicial (AAAA-MM-DD): "); String dataInicial = scanner.nextLine();
+        System.out.print("Data Final (AAAA-MM-DD): "); String dataFinal = scanner.nextLine();
+
+        String sql = "SELECT m.nome_material, m.unidade_medida, " +
+                "SUM(CASE WHEN mov.tipo = 'ENTRADA' THEN mov.quantidade ELSE 0 END) AS total_entradas, " +
+                "SUM(CASE WHEN mov.tipo = 'SAIDA' THEN mov.quantidade ELSE 0 END) AS total_saidas, " +
+                "(SUM(CASE WHEN mov.tipo = 'ENTRADA' THEN mov.quantidade ELSE 0 END) - SUM(CASE WHEN mov.tipo = 'SAIDA' THEN mov.quantidade ELSE 0 END)) AS saldo_periodo, " +
+                "SUM(CASE WHEN mov.tipo = 'ENTRADA' THEN mov.quantidade * m.valor_unitario ELSE 0 END) AS valor_entradas, " +
+                "SUM(CASE WHEN mov.tipo = 'SAIDA' THEN mov.quantidade * m.valor_unitario ELSE 0 END) AS valor_saidas " +
+                "FROM movimentacao mov JOIN material m ON mov.id_material = m.id_material " +
+                "WHERE mov.data_movimentacao BETWEEN ? AND ? " +
+                "GROUP BY m.id_material, m.nome_material, m.unidade_medida;";
+
+        try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+             PreparedStatement pstmt = conexao.prepareStatement(sql)) {
+
+            pstmt.setString(1, dataInicial);
+            pstmt.setString(2, dataFinal);
+            ResultSet rs = pstmt.executeQuery();
+
+            System.out.println("\n RELATÓRIO DE " + dataInicial + " ATÉ " + dataFinal + ":");
+            while (rs.next()) {
+                System.out.printf("Material: %s (%s)\n", rs.getString("nome_material"), rs.getString("unidade_medida"));
+                System.out.printf("  Entradas: %d | Saídas: %d | Saldo do Período: %d\n", rs.getInt("total_entradas"), rs.getInt("total_saidas"), rs.getInt("saldo_periodo"));
+                System.out.printf("  Financ. Entradas: R$ %.2f | Financ. Saídas: R$ %.2f\n\n", rs.getDouble("valor_entradas"), rs.getDouble("valor_saidas"));
+            }
+        } catch (SQLException e) { System.out.println(" Erro na consulta: " + e.getMessage()); }
+    }
+
+    public static void listarMateriaisMaiorSaida(Scanner scanner) {
+        System.out.println(" MATERIAIS COM MAIOR SAÍDA NO PERÍODO");
+        System.out.print("Data Inicial (AAAA-MM-DD): "); String dataInicial = scanner.nextLine();
+        System.out.print("Data Final (AAAA-MM-DD): "); String dataFinal = scanner.nextLine();
+
+        String sql = "SELECT m.nome_material, SUM(mov.quantidade) AS total_saida, " +
+                "SUM(mov.quantidade * m.valor_unitario) AS valor_total " +
+                "FROM movimentacao mov JOIN material m ON mov.id_material = m.id_material " +
+                "WHERE mov.tipo = 'SAIDA' AND mov.data_movimentacao BETWEEN ? AND ? " +
+                "GROUP BY m.id_material, m.nome_material " +
+                "ORDER BY total_saida DESC;";
+
+        try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+             PreparedStatement pstmt = conexao.prepareStatement(sql)) {
+            pstmt.setString(1, dataInicial);
+            pstmt.setString(2, dataFinal);
+            ResultSet rs = pstmt.executeQuery();
+
+            System.out.println("\n RANKING DE SAÍDAS (" + dataInicial + " até " + dataFinal + "):");
+            boolean tem = false;
+            while (rs.next()) {
+                tem = true;
+
+                System.out.printf("- Material: %s | Qtd Total Saída: %d | Valor Total: R$ %.2f\n",
+                        rs.getString("nome_material"), rs.getInt("total_saida"), rs.getDouble("valor_total"));
+            }
+            if (!tem) System.out.println("Nenhuma saída encontrada neste período.");
+        } catch (SQLException e) { System.out.println("Erro na consulta: " + e.getMessage()); }
+    }
+
+    public static void listarMateriaisLimiteEstoque() {
+        System.out.println(" ALERTAS DE LIMITE DE ESTOQUE (Mín: 0 | Máx: 100)");
+
+        String sql = "SELECT nome_material, quantidade_atual, " +
+                "(CAST(quantidade_atual AS REAL) / 100.0) * 100 AS percentual " +
+                "FROM material WHERE quantidade_atual <= 0 OR quantidade_atual >= 100;";
+
+        try (Connection conexao = DriverManager.getConnection(URL_BANCO);
+             Statement comando = conexao.createStatement();
+             ResultSet rs = comando.executeQuery(sql)) {
+
+            boolean tem = false;
+            while (rs.next()) {
+                tem = true;
+                int quantidade = rs.getInt("quantidade_atual");
+                double percentual = rs.getDouble("percentual");
+                String status = (quantidade <= 0) ? "FALTA NO ESTOQUE (Atingiu o Mínimo)" : "ESTOQUE CHEIO (Atingiu o Máximo)";
+
+                System.out.printf("- Material: %s | Qtd Atual: %d | Nível: %.1f%% -> %s\n",
+                        rs.getString("nome_material"), quantidade, percentual, status);
+            }
+
+            if (!tem) System.out.println("Nenhum material atingiu os limites críticos estabelecidos no momento.");
+
+        } catch (SQLException e) { System.out.println(" Erro na consulta: " + e.getMessage()); }
+    }
